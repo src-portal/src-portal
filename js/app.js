@@ -4821,8 +4821,8 @@ function exportActivityCsv(){
   }
   activityCsvError?.classList.add("hidden");
   const rows=activityCsvRows(startDate,endDate);
-  if(rows.length===0){
-    alert("指定期間に書き出せる活動実績がありません。\n（開催済み・参加者1名以上・中止以外が対象です）");
+  if(rows.length===0&&memberRecords.length===0){
+    alert("書き出せる活動実績と登録メンバーがありません。");
     return;
   }
   // Ver.1.9.7x: イベント別明細に加え、指定期間の参加者別参加回数を同じCSVの後半へ出力する。
@@ -4840,11 +4840,9 @@ function exportActivityCsv(){
       item.total+=1;
     });
   });
-  // Ver.1.9.7y: イベント参加実績とKYRO累積距離を同じ一覧で比較できるようにする。
-  // KYROだけ活動しているメンバーも一覧から漏れないよう、KYROデータ保有者を集計対象へ加える。
+  // 参加実績やKYRO登録の有無にかかわらず、登録メンバー全員を集計に含める。
   memberRecords.forEach(member=>{
-    const distance=Number(member?.kyroDistanceKm);
-    if(member?.kyroMember&&Number.isFinite(distance)&&!participantSummary.has(member.name)){
+    if(!participantSummary.has(member.name)){
       participantSummary.set(member.name,{name:member.name,run:0,gym:0,other:0,total:0});
     }
   });
