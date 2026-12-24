@@ -147,6 +147,7 @@ async function refreshPortalDataFromServer(){
         admin:data.admin===true,
         kyroMember:data.kyroMember===true,
         kyroUserName:data.kyroUserName||data.kyroName||"",
+        activityKmPresent:data.kyroDistanceKm!=null&&String(data.kyroDistanceKm).trim()!=="",
         kyroDistanceKm:Number.isFinite(Number(data.kyroDistanceKm))?Number(data.kyroDistanceKm):null,
         kyroDistanceRank:Number.isFinite(Number(data.kyroDistanceRank))?Number(data.kyroDistanceRank):null,
         kyroDataDate:data.kyroDataDate||"",
@@ -654,6 +655,7 @@ onSnapshot(collection(db,"members"),snap=>{
         admin:data.admin===true,
         kyroMember:data.kyroMember===true,
         kyroUserName:data.kyroUserName||data.kyroName||"",
+        activityKmPresent:data.kyroDistanceKm!=null&&String(data.kyroDistanceKm).trim()!=="",
         kyroDistanceKm:Number.isFinite(Number(data.kyroDistanceKm))?Number(data.kyroDistanceKm):null,
         kyroDistanceRank:Number.isFinite(Number(data.kyroDistanceRank))?Number(data.kyroDistanceRank):null,
         kyroDataDate:data.kyroDataDate||"",
@@ -4727,7 +4729,7 @@ async function deleteEvent(ev){
   }
 }
 
-// Ver.1.9.0zzzd: 会社活動報告用CSV（既存のevents/attendanceを端末内で集計。Firestore追加read/writeなし）
+// Ver.1.9.0zzzd: 会社活動報告用CSV（イベントは端末内集計。期内の出力時のみ基準履歴を1件取得）
 function activityCsvJstTodayKey(){
   const parts=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
   const value=type=>parts.find(part=>part.type===type)?.value||"";
@@ -4811,7 +4813,99 @@ function activityCsvEscape(value){
   return `"${text.replaceAll('"','""')}"`;
 }
 
-function exportActivityCsv(){
+function activityBasePeriod(start,end){
+  const [year,month]=start.split("-").map(Number);
+  const upper=month>=4&&month<=9;
+  const y=month<4?year-1:year;
+  const limit=upper?y+"-09-30":(y+1)+"-03-31";
+  if(end>limit)return null;
+  const special=!upper&&y===2026;
+  const date=special?"2026-09-28":y+(upper?"-03-31":"-09-30");
+  return {date,key:special?"seasonBase_"+date:date,special,first:upper?y+"-04-01":y+"-10-01"};
+}
+function activityBaseMatch(text){
+  // 照合済みのSRC出力形式。引用符内のカンマと二重引用符を復元する。
+  const rows=text.split(/\r?\n/).map(line=>Array.from(line.matchAll(/(?:^|,)"((?:[^"]|"")*)"/g),m=>m[1].replaceAll('""','"')));
+  const pos=rows.findIndex(r=>r[0]==="参加者"&&r[5]==="KYRO累計km");
+  const source=rows.slice(pos+1).filter(r=>r[5]?.trim());
+  if(pos<0||source.length!==21)throw Error("基準CSVの形式を確認してください。");
+  const members=[],missing=[],used=new Set();
+  for(const row of source){
+    const name=row[0].trim();
+    const match=memberRecords.filter(m=>[m.name,m.shortName,m.fullName].some(v=>v?.trim()===name));
+    if(match.length!==1||!match[0].id){missing.push(name);continue;}
+    const memberId=match[0].id;
+    if(used.has(memberId))throw Error("同じメンバーに複数の行が一致したため中止しました。");
+    used.add(memberId);
+    members.push({memberId,distanceKm:Number(row[5])});
+  }
+  return {members,missing};
+}
+async function registerActivityBase(file){
+  if(!file||!isCurrentAdmin())return;
+  const output=document.getElementById("activityBaseStatus");
+  output.textContent="CSVを確認しています…";
+  try{
+    const bytes=await file.arrayBuffer();
+    const digest=await crypto.subtle.digest("SHA-256",bytes);
+    const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+    if(hash!=="937cd57328a3af06728d0d80048fb1f4e436f496e8df0889136b2860e324117e")
+      throw Error("9月28日に出力した元のCSVを選択してください。再保存したファイルは使用できません。");
+    const {members,missing}=activityBaseMatch(new TextDecoder().decode(bytes));
+    if(!members.length)throw Error("メンバーを照合できません。最新版に更新してください。");
+    const note=missing.length?"\n照合できないため除外："+missing.join("、"):"";
+    if(!confirm("2026/09/28の基準距離を"+members.length+"名分登録しますか？"+note+"\n現在のKYRO累計は変更しません。登録後の上書きはできません。")){
+      output.textContent="登録を中止しました。";return;
+    }
+    if(!isCurrentAdmin())return;
+    const ref=doc(db,"kyroSnapshots","seasonBase_2026-09-28");
+    const saved=await runTransaction(db,async tx=>{
+      if((await tx.get(ref)).exists())return false;
+      tx.set(ref,{snapshotDate:"2026-09-28",metric:"cumulativeDistanceKm",members,memberCount:members.length});
+      return true;
+    });
+    output.textContent=saved?members.length+"名分を登録しました。"+note:"登録済みです。上書きはしていません。";
+  }catch(e){
+    output.textContent=e.code?"登録を確認できません。Firestoreのアクセス権と接続を確認してください。":e.message;
+  }
+}
+const activityBaseFile=document.getElementById("activityBaseFile");
+if(activityBaseFile)activityBaseFile.onchange=async()=>{
+  activityBaseFile.disabled=true;
+  try{await registerActivityBase(activityBaseFile.files[0]);}
+  finally{activityBaseFile.value="";activityBaseFile.disabled=false;}
+};
+async function readActivityBase(period){
+  const values=new Map();
+  if(!period)return values;
+  let warning="";
+  try{
+    const snap=await getDocFromServer(doc(db,"kyroSnapshots",period.key));
+    const data=snap.data();
+    if(data?.snapshotDate!==period.date||!Array.isArray(data.members)||!data.members.length){
+      warning=period.special?"9月28日の基準CSVが未登録です。":period.date+"のKYRO履歴がありません。";
+    }else{
+      for(const row of data.members){
+        if(!row?.memberId)continue;
+        const km=row.distanceKm;
+        values.set(row.memberId,!values.has(row.memberId)&&Number.isFinite(km)&&km>=0?km:null);
+      }
+    }
+  }catch(e){values.clear();warning="基準距離を取得できません。Firestoreのアクセス権と接続を確認してください。";}
+  if(warning&&!confirm(warning+"\n基準距離と差分を空欄にして出力しますか？"))return null;
+  return values;
+}
+function activityKmColumns(member,period,values,end){
+  const base=values.get(member?.id);
+  if(!period||!member?.kyroMember||!Number.isFinite(base))return ["",""];
+  const date=member.kyroDataDate;
+  const km=member.kyroDistanceKm;
+  const valid=member.activityKmPresent&&Number.isFinite(km)&&km>=base&&date>=period.first&&date<=end;
+  return [base.toFixed(2),valid?((Math.round(km*100)-Math.round(base*100))/100).toFixed(2):""];
+}
+
+async function exportActivityCsv(){
+  if(!isCurrentAdmin()||activityCsvExportButton.disabled)return;
   if(!activityCsvStartDate||!activityCsvEndDate)return;
   const startDate=activityCsvStartDate.value;
   const endDate=activityCsvEndDate.value;
@@ -4820,6 +4914,12 @@ function exportActivityCsv(){
     return;
   }
   activityCsvError?.classList.add("hidden");
+  const period=activityBasePeriod(startDate,endDate);
+  activityCsvExportButton.disabled=true;
+  let values;
+  try{values=await readActivityBase(period);}
+  finally{activityCsvExportButton.disabled=false;}
+  if(!values||!isCurrentAdmin())return;
   const rows=activityCsvRows(startDate,endDate);
   if(rows.length===0&&memberRecords.length===0){
     alert("書き出せる活動実績と登録メンバーがありません。");
@@ -4854,6 +4954,7 @@ function exportActivityCsv(){
     const rank=Number(member?.kyroDistanceRank);
     return {
       ...item,
+      kmColumns:activityKmColumns(member,period,values,endDate),
       kyroDistanceKm:member?.kyroMember&&Number.isFinite(distance)?distance:null,
       kyroRank:member?.kyroMember&&Number.isFinite(rank)&&rank>0?rank:null,
       // Ver.1.9.7za: KYRO順位1〜21位を21〜1ptへ変換。順位なしは0pt。
@@ -4877,7 +4978,7 @@ function exportActivityCsv(){
     ].map(activityCsvEscape).join(",")),
     "",
     ["参加者別参加回数・KYRO実績"].map(activityCsvEscape).join(","),
-    ["参加者","ラン＆ウォーク","ジム","その他","イベント参加回数","KYRO累計km","KYROランク","KYROポイント","最終利用"].map(activityCsvEscape).join(","),
+    ["参加者","ラン＆ウォーク","ジム","その他","イベント参加回数","KYRO累計km",period?("基準累計km（"+period.date+"）"):"基準累計km",period?.special?"今期走行km（参考）":"期内走行km","KYROランク","KYROポイント","最終利用"].map(activityCsvEscape).join(","),
     ...summaryRows.map(item=>[
       memberShortName(item.name),
       item.run,
@@ -4885,6 +4986,7 @@ function exportActivityCsv(){
       item.other,
       item.total,
       item.kyroDistanceKm===null?"":item.kyroDistanceKm.toFixed(2),
+      ...item.kmColumns,
       item.kyroRank===null?"":`${item.kyroRank}位`,
       item.kyroPoint,
       formatLastActiveAt(item.lastActiveAt)
