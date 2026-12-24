@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-import { getFirestore, collection, doc, addDoc, setDoc, updateDoc, arrayUnion, arrayRemove, onSnapshot, getDocs, getDoc, getDocsFromServer, getDocFromServer, deleteDoc, writeBatch, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+import { getFirestore, query, where, documentId, orderBy, limit, collection, doc, addDoc, setDoc, updateDoc, arrayUnion, arrayRemove, onSnapshot, getDocs, getDoc, getDocsFromServer, getDocFromServer, deleteDoc, writeBatch, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 
 const firebaseConfig={apiKey:"AIzaSyAd4Uv89V4hZQyjYaR7MfalE8Oyp8ioAbc",authDomain:"src-portal-a2c98.firebaseapp.com",projectId:"src-portal-a2c98",storageBucket:"src-portal-a2c98.firebasestorage.app",messagingSenderId:"817996931127",appId:"1:817996931127:web:80ae813bf8803ddf2a1fb2"};
 
@@ -4880,18 +4880,39 @@ async function readActivityBase(period){
   if(!period)return values;
   let warning="";
   try{
-    const snap=await getDocFromServer(doc(db,"kyroSnapshots",period.key));
-    const data=snap.data();
-    if(data?.snapshotDate!==period.date||!Array.isArray(data.members)||!data.members.length){
-      warning=period.special?"9月28日の基準CSVが未登録です。":period.date+"のKYRO履歴がありません。";
+    let snap;
+    if(period.special){
+      // 2026年度下期は登録済みの基準を維持する。
+      snap=await getDocFromServer(doc(db,"kyroSnapshots",period.key));
     }else{
+      // 通常の履歴IDはYYYY-MM-DD。期末以前の最新1件のみを取得する。
+      const history=query(collection(db,"kyroSnapshots"),
+        where(documentId(),"<=",period.date),orderBy(documentId(),"desc"),limit(1));
+      try{
+        snap=(await getDocsFromServer(history)).docs[0];
+      }catch(error){
+        if(error.code!=="permission-denied")throw error;
+        // 一覧検索が許可されていない場合も従来の期末日指定は維持する。
+        snap=await getDocFromServer(doc(db,"kyroSnapshots",period.key));
+        if(!snap.exists())warning="履歴検索の権限がなく、期末日当日の履歴もありません。";
+      }
+    }
+    const data=snap?.data();
+    const date=data?.snapshotDate;
+    if(!data){
+      warning=warning||(period.special?"9月28日の基準CSVが未登録です。":period.date+"以前のKYRO履歴がありません。");
+    }else if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>period.date||
+      (period.special?date!==period.date:date!==snap.id)||!Array.isArray(data.members)||!data.members.length){
+      warning="KYRO履歴の日付またはメンバー情報を確認できません。";
+    }else{
+      period.selectedDate=date;
       for(const row of data.members){
         if(!row?.memberId)continue;
         const km=row.distanceKm;
         values.set(row.memberId,!values.has(row.memberId)&&Number.isFinite(km)&&km>=0?km:null);
       }
     }
-  }catch(e){values.clear();warning="基準距離を取得できません。Firestoreのアクセス権と接続を確認してください。";}
+  }catch(e){values.clear();delete period.selectedDate;warning="基準距離を取得できません。Firestoreのアクセス権と接続を確認してください。";}
   if(warning&&!confirm(warning+"\n基準距離と差分を空欄にして出力しますか？"))return null;
   return values;
 }
@@ -4978,7 +4999,8 @@ async function exportActivityCsv(){
     ].map(activityCsvEscape).join(",")),
     "",
     ["参加者別参加回数・KYRO実績"].map(activityCsvEscape).join(","),
-    ["参加者","ラン＆ウォーク","ジム","その他","イベント参加回数","KYRO累計km",period?("基準累計km（"+period.date+"）"):"基準累計km",period?.special?"今期走行km（参考）":"期内走行km","KYROランク","KYROポイント","最終利用"].map(activityCsvEscape).join(","),
+    ["参加者","ラン＆ウォーク","ジム","その他","イベント参加回数","KYRO累計km",period?.selectedDate?("基準累計km（"+period.selectedDate+"）"):"基準累計km",
+      period?.special?"今期走行km（参考）":period?.selectedDate&&period.selectedDate!==period.date?"期内走行km（参考）":"期内走行km","KYROランク","KYROポイント","最終利用"].map(activityCsvEscape).join(","),
     ...summaryRows.map(item=>[
       memberShortName(item.name),
       item.run,
