@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SRC Portal</title>
-<link rel="stylesheet" href="css/style.css?v=1.9.8b">
+<link rel="stylesheet" href="css/style.css?v=1.9.8c">
   <link rel="icon" href="images/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="192x192" href="images/icon-192.png">
   <link rel="apple-touch-icon" href="images/icon-192.png">
@@ -176,10 +176,10 @@
   </main>
   <footer class="app-footer">
   <div class="footer-product-name">SRC Portal</div>
-  <button class="version-admin-trigger" id="versionAdminTrigger" type="button">Version 1.9.8b</button>
+  <button class="version-admin-trigger" id="versionAdminTrigger" type="button">Version 1.9.8c</button>
   <div class="official-release-label">Official Release</div>
   <div class="release-date">2026.07.31</div>
-  <div class="build-info" id="buildInfo">Build 2026/12/22 1.9.8b JST</div>
+  <div class="build-info" id="buildInfo">Build 2026/12/24 1.9.8c JST</div>
   <div class="credit">Admin mode / Firebase connected</div>
 </footer>
 </div>
@@ -641,7 +641,7 @@
 
       <section class="help-section">
         <h3>ℹ️ バージョン情報</h3>
-        <p><strong>SRC Portal<br>Version 1.9.8b<br>Official Release<br>2026.12.22</strong></p>
+        <p><strong>SRC Portal<br>Version 1.9.8c<br>Official Release<br>2026.12.24</strong></p>
       </section>
     </div>
 </div></div>
@@ -1090,6 +1090,13 @@ Gear,100.86"></textarea>
         <button class="secondary-button activity-csv-season-button" id="activityCsvSeasonButton" type="button">今シーズン</button>
         <button class="primary-button activity-csv-export-button" id="activityCsvExportButton" type="button">CSVを書き出す</button>
       </div>
+      <p class="setup-text">KYROの差分は期首から最新の取込日までです。期をまたぐ場合、最新の取込日が終了日を過ぎた場合、基準値がない場合は空欄です。</p>
+      <details>
+        <summary>2026年度下期の基準CSV登録（初回のみ）</summary>
+        <p class="setup-text">2026/09/28の元の活動実績CSVを選択してください。差分には9月末までの走行も含まれるため参考値です。登録済みの基準は上書きしません。</p>
+        <input id="activityBaseFile" type="file" accept=".csv,text/csv" aria-label="9月28日の基準CSV" style="max-width:100%">
+        <p id="activityBaseStatus" role="status" class="setup-text"></p>
+      </details>
       <p class="admin-error hidden" id="activityCsvError">期間を確認してください。</p>
     </div>
 
@@ -1240,7 +1247,7 @@ Gear,100.86"></textarea>
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=1.9.8b"></script>
+<script type="module" src="js/app.js?v=1.9.8c"></script>
   <div class="app-toast hidden" id="appToast" role="status" aria-live="polite"></div>
 </body>
 </html>
